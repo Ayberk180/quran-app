@@ -52,6 +52,8 @@ fi
 
 echo "Converting webm → mp3 ..."
 "$PY" "$REPO/scripts/optimize-assets.py"
+echo "Splitting combined letter/word clips ..."
+"$PY" "$REPO/scripts/split-pairs.py" || echo "⚠ some pairs weren't split — see warnings above"
 echo "Rebuilding manifest ..."
 "$PY" "$REPO/scripts/build-manifest.py"
 echo "✅ Done. Audio is in public/audio/phrases/ and linked in public/data/lessons.json"
