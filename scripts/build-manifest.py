@@ -29,6 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 IMAGES_ROOT = REPO_ROOT / "public" / "images" / "phrases"
 AUDIO_ROOT = REPO_ROOT / "public" / "audio" / "phrases"
 MANIFEST_PATH = REPO_ROOT / "public" / "data" / "lessons.json"
+AUDIO_ALIASES_PATH = REPO_ROOT / "scripts" / "audio-aliases.json"
 
 IMAGE_EXTS = (".webp", ".png", ".jpg", ".jpeg")
 AUDIO_EXTS = (".mp3", ".m4a", ".ogg", ".wav")
@@ -99,6 +100,20 @@ def scan_dir(root: Path, valid_exts: tuple[str, ...]) -> dict[str, dict[str, str
     return out
 
 
+def load_audio_aliases() -> dict[str, dict[str, str]]:
+    """Return {lesson_id: {phrase_id: source_phrase_id}} from audio-aliases.json.
+
+    Lets a tile play another tile's clip (e.g. linked pairs where the
+    separated letters and the joined word are read the same) without
+    copying mp3s, so re-importing recordings doesn't undo it.
+    """
+    if not AUDIO_ALIASES_PATH.exists():
+        return {}
+    with AUDIO_ALIASES_PATH.open("r", encoding="utf-8") as fh:
+        raw = json.load(fh)
+    return {k: v for k, v in raw.items() if not k.startswith("_")}
+
+
 def predict_audio_filename(phrase_id: str) -> str:
     """When audio is missing, reserve the slot with a predicted .mp3 filename."""
     return f"{phrase_id}.mp3"
@@ -155,6 +170,7 @@ def build() -> dict:
 
     images = scan_dir(IMAGES_ROOT, IMAGE_EXTS)
     audio = scan_dir(AUDIO_ROOT, AUDIO_EXTS)
+    aliases = load_audio_aliases()
 
     all_lesson_ids = sorted(set(images.keys()) | set(audio.keys()))
     lessons_out: list[dict] = []
@@ -173,20 +189,43 @@ def build() -> dict:
             image_filename = image_map.get(phrase_id)
             audio_filename = audio_map.get(phrase_id)
 
+            lesson_aliases = aliases.get(lesson_id, {})
+            source_id = lesson_aliases.get(phrase_id)
+            # null alias = tile intentionally has no audio (e.g. a decorative image)
+            silent = phrase_id in lesson_aliases and source_id is None
+            if silent:
+                audio_filename = None
+            elif source_id is not None:
+                if source_id in audio_map:
+                    audio_filename = audio_map[source_id]
+                else:
+                    print(
+                        f"WARN: audio alias {lesson_id}/{phrase_id} -> {source_id}, "
+                        f"but {source_id} has no audio; using own clip",
+                        file=sys.stderr,
+                    )
+
+            # A split clip (letters/word cut from a combined recording by
+            # split-pairs.py) takes precedence over the tile's own clip.
+            split_file = AUDIO_ROOT / lesson_id / "split" / f"{phrase_id}.mp3"
+            if not silent and split_file.exists():
+                audio_filename = f"split/{phrase_id}.mp3"
+
             if image_filename is None:
                 print(f"WARN: audio without image — {lesson_id}/{phrase_id}", file=sys.stderr)
-            if audio_filename is None:
+            if audio_filename is None and not silent:
                 print(f"WARN: no audio for {lesson_id}/{phrase_id}", file=sys.stderr)
 
-            phrases_out.append(
-                merge_phrase(
-                    lesson_id,
-                    phrase_id,
-                    image_filename,
-                    audio_filename,
-                    existing_phrase_map.get(phrase_id),
-                )
+            phrase = merge_phrase(
+                lesson_id,
+                phrase_id,
+                image_filename,
+                audio_filename,
+                existing_phrase_map.get(phrase_id),
             )
+            if silent:
+                phrase["audio"] = ""
+            phrases_out.append(phrase)
 
         lessons_out.append(merge_lesson(lesson_id, number, phrases_out, existing_lesson))
 

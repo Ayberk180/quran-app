@@ -49,6 +49,7 @@ export default function usePhrasePlayer() {
   function play(phrase) {
     const audio = audioRef.current;
     if (!audio || locked || playingId) return; // grid is locked — ignore tap
+    if (!phrase.audio) return; // tile has no recording (e.g. decorative image)
 
     setPlayingId(phrase.id);
     setLocked(true);
